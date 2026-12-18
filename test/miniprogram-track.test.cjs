@@ -370,6 +370,58 @@ test("foreground preview updates only the live polyline after initialization", (
   assert.equal(updates[0]["polylines[1].points"].length, 2);
 });
 
+test("tapping a route selects it and renders its direction and start marker", () => {
+  const { page, updates } = createMapPage();
+  page.isPageVisible = true;
+  page.previewTrackPoints = [];
+  page.data.displayRoutes = [
+    {
+      id: "route-1",
+      name: "河边散步",
+      sourceType: "local",
+      pointSystem: "gcj02",
+      color: WALKING_ROUTE_COLOR,
+      points: [point(0), point(100)]
+    }
+  ];
+
+  const tapOffsetLongitude = 100 / (111320 * Math.cos((point(40).lat * Math.PI) / 180));
+  page.handleMapTap({ detail: { longitude: 121.4737 + tapOffsetLongitude, latitude: point(40).lat } });
+
+  assert.equal(updates[0].selectedRouteId, "route-1");
+  assert.equal(updates[0].selectedRouteName, "河边散步");
+  assert.equal(updates[0].selectedRouteDistance, "100 米");
+
+  page.data.selectedRouteId = "route-1";
+  page.renderPolylines();
+  const renderedState = updates.find((update) => update.markers?.length);
+  assert.equal(renderedState.markers.length, 2);
+  assert.equal(renderedState.markers[0].title, "起点");
+  assert.equal(renderedState.markers[0].iconPath, "/images/route-start.png");
+  assert.equal(renderedState.markers[0].label.bgColor, "#e05a47");
+  assert.equal(renderedState.markers[1].title, "终点");
+  assert.equal(renderedState.markers[1].iconPath, "/images/route-start.png");
+  assert.equal(renderedState.markers[1].label.bgColor, "#e05a47");
+  const routeLineState = updates[updates.length - 1];
+  assert.equal(routeLineState.polylines[0].arrowLine, true);
+});
+
+test("selected route is painted above other routes", () => {
+  const { page } = createMapPage();
+  page.data.selectedRouteId = "selected";
+  page.data.displayRoutes = [
+    { id: "selected", color: "#19a974", points: [point(0), point(100)] },
+    { id: "other", color: "#2f54eb", points: [point(0), point(100)] }
+  ];
+
+  page.renderPolylines();
+
+  assert.equal(page.routePolylines.length, 2);
+  assert.equal(page.routePolylines[1].color, "#19a974");
+  assert.equal(page.routePolylines[1].width, 7);
+  assert.equal(page.routePolylines[1].arrowLine, true);
+});
+
 test("route tree initially expands only first-level folders", () => {
   const { page } = createMapPage();
   const routeTree = page.buildRouteTree(

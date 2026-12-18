@@ -8,7 +8,13 @@
     show-location="{{shouldShowLocation}}"
     polyline="{{polylines}}"
     markers="{{markers}}"
+    bindtap="handleMapTap"
   />
+
+  <view class="selected-route-card" wx:if="{{selectedRouteName}}">
+    <view class="selected-route-name">{{selectedRouteName}}</view>
+    <view class="selected-route-distance">{{selectedRouteDistance}}</view>
+  </view>
 
   <button
     class="local-route-filter-button {{showLocalRoutesOnly ? 'active' : ''}}"

@@ -45,6 +45,8 @@ Page({
     routeListRows: [],
     expandedFolderIds: [],
     selectedRouteId: "",
+    selectedRouteName: "",
+    selectedRouteDistance: "",
     showLocalRoutesOnly: false,
     shouldShowLocation: false,
     isRecording: false,
@@ -417,12 +419,77 @@ Page({
     return gcj02Points.map(toMapPoint);
   },
 
+  selectedRoutePresentation(routeId = this.data.selectedRouteId) {
+    const route = this.data.displayRoutes.find((item) => item.id === routeId);
+    const distance = route ? routeDistanceMeters(route.points || []) : 0;
+    return {
+      selectedRouteName: route?.name || "",
+      selectedRouteDistance: route ? this.formatRouteDistance(distance) : ""
+    };
+  },
+
+  formatRouteDistance(distanceMeters) {
+    const distance = Number(distanceMeters);
+    if (!Number.isFinite(distance) || distance <= 0) return "长度未知";
+    if (distance < 1000) return `${Math.round(distance)} 米`;
+    return `${(distance / 1000).toFixed(distance < 10000 ? 1 : 0)} 公里`;
+  },
+
+  selectRouteById(routeId, options = {}) {
+    if (!this.data.displayRoutes.some((route) => route.id === routeId)) return;
+    this.setData(
+      {
+        selectedRouteId: routeId,
+        isRoutePanelVisible: options.closePanel ? false : this.data.isRoutePanelVisible,
+        ...this.selectedRoutePresentation(routeId)
+      },
+      () => {
+        this.renderPolylines();
+        if (options.fit) this.fitSelectedRoute();
+      }
+    );
+  },
+
   selectRoute(event) {
     const routeId = event.currentTarget.dataset.routeId;
-    this.setData({ selectedRouteId: routeId, isRoutePanelVisible: false }, () => {
-      this.renderPolylines();
-      this.fitSelectedRoute();
+    this.selectRouteById(routeId, { closePanel: true, fit: true });
+  },
+
+  handleMapTap(event) {
+    const latitude = Number(event.detail?.latitude);
+    const longitude = Number(event.detail?.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+
+    // Map taps report GCJ-02 coordinates. Measure each route segment locally in
+    // meters, then select the closest route only when the tap is near its line.
+    const metersPerLatitudeDegree = 111320;
+    const metersPerPixel =
+      (156543.03392 * Math.cos((latitude * Math.PI) / 180)) / 2 ** Number(this.data.scale || 14);
+    // A finger tap can land several screen pixels away from a thin polyline.
+    // Convert a 26px hit area to meters at the current zoom, with sane bounds.
+    const hitToleranceMeters = Math.max(30, Math.min(350, metersPerPixel * 26));
+    let nearest = null;
+    this.data.displayRoutes.forEach((route) => {
+      const points = this.routeMapPoints(route);
+      for (let index = 1; index < points.length; index += 1) {
+        const previous = points[index - 1];
+        const current = points[index];
+        const referenceLatitude = ((previous.latitude + current.latitude + latitude) / 3) * Math.PI / 180;
+        const metersPerLongitudeDegree = metersPerLatitudeDegree * Math.cos(referenceLatitude);
+        const ax = (previous.longitude - longitude) * metersPerLongitudeDegree;
+        const ay = (previous.latitude - latitude) * metersPerLatitudeDegree;
+        const bx = (current.longitude - longitude) * metersPerLongitudeDegree;
+        const by = (current.latitude - latitude) * metersPerLatitudeDegree;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const lengthSquared = dx * dx + dy * dy;
+        const ratio = lengthSquared ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSquared)) : 0;
+        const distance = Math.hypot(ax + ratio * dx, ay + ratio * dy);
+        if (!nearest || distance < nearest.distance) nearest = { routeId: route.id, distance };
+      }
     });
+
+    if (nearest && nearest.distance <= hitToleranceMeters) this.selectRouteById(nearest.routeId);
   },
 
   openRoutePanel() {
@@ -501,15 +568,73 @@ Page({
   },
 
   renderPolylines() {
-    this.routePolylines = this.data.displayRoutes
-      .filter((route) => route.points.length > 0)
+    const routesWithPoints = this.data.displayRoutes.filter((route) => route.points.length > 0);
+    const selectedRoute = routesWithPoints.find((route) => route.id === this.data.selectedRouteId);
+    const routesInPaintOrder = selectedRoute
+      ? routesWithPoints.filter((route) => route.id !== this.data.selectedRouteId).concat(selectedRoute)
+      : routesWithPoints;
+
+    // The map paints polylines in array order. Keep the selected route last so
+    // it remains visible above intersecting or overlapping routes.
+    this.routePolylines = routesInPaintOrder
       .map((route) => ({
         points: this.routeMapPoints(route),
         color: route.id === this.data.selectedRouteId ? route.color : `${route.color}aa`,
         width: route.id === this.data.selectedRouteId ? 7 : 5,
         dottedLine: false,
-        arrowLine: false
+        arrowLine: route.id === this.data.selectedRouteId
       }));
+
+    const selectedPoints = selectedRoute ? this.routeMapPoints(selectedRoute) : [];
+    const start = selectedPoints[0];
+    const end = selectedPoints.length > 1 ? selectedPoints[selectedPoints.length - 1] : null;
+    const markers = [];
+    if (start) {
+      markers.push({
+        id: 71001,
+        longitude: start.longitude,
+        latitude: start.latitude,
+        iconPath: "/images/route-start.png",
+        width: 24,
+        height: 30,
+        anchor: { x: 0.5, y: 1 },
+        title: "起点",
+        label: {
+          content: "起点",
+          color: "#ffffff",
+        bgColor: "#e05a47",
+          borderRadius: 8,
+          padding: 5,
+          anchorX: -12,
+          anchorY: -30
+        }
+      });
+    }
+    if (end) {
+      markers.push({
+        id: 71002,
+        longitude: end.longitude,
+        latitude: end.latitude,
+        iconPath: "/images/route-start.png",
+        width: 24,
+        height: 30,
+        anchor: { x: 0.5, y: 1 },
+        title: "终点",
+        label: {
+          content: "终点",
+          color: "#ffffff",
+          bgColor: "#e05a47",
+          borderRadius: 8,
+          padding: 5,
+          anchorX: -12,
+          anchorY: -30
+        }
+      });
+    }
+    this.setData({
+      ...this.selectedRoutePresentation(),
+      markers
+    });
 
     this.renderTrackPreview(true);
   },
